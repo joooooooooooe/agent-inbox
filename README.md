@@ -34,8 +34,10 @@ existing Inbox checkpoint, checks what exists/plans, and replies with findings a
 where any work belongs. Priority controls the response checkpoint, not a delivery promise.
 
 **Needs you** retains agent questions. **For agents** shows your intake and questions
-returned for rewriting. **Updates** shows unread agent responses; **History** holds
-resolved items. You can reply, change priority/project, withdraw, or reopen. Original
+returned for rewriting. **Updates** shows unread agent responses; **Answered** and
+**History** list what you settled in the last week, newest first, so a just-sent answer
+is one click away. Questions settled longer ago move to `requests/archive/`, where agents
+and digests still find them; the app no longer shows them, so open those files directly. You can reply, change priority/project, withdraw, or reopen. Original
 messages are preserved. A linked plan is labelled as scheduled work, not completed work.
 
 While the inbox page is open, a soft two-note chime announces new agent questions

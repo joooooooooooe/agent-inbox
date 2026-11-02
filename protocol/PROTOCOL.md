@@ -153,8 +153,9 @@ metadata (prefix it, e.g. `x_my_agent_state`) and it will survive.
 | `withdrawn` | agent or app | Question is void; do not act. |
 | `superseded` | agent or app | Replaced; follow `superseded_by`, never act on this one. |
 
-Settled requests (`answered`/`withdrawn`/`superseded`) may be moved by the app into
-`requests/archive/` to keep the live folder small. Digests are unaffected by archiving.
+Settled requests (`answered`/`withdrawn`/`superseded`) are moved by the app into
+`requests/archive/` about a week after they settle, to keep the live folder small, and the
+operator can archive one sooner. Digests are unaffected by archiving.
 
 ### Response types
 

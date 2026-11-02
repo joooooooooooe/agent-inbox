@@ -977,3 +977,68 @@ test('stale .tmp files in requests are reported; fresh ones are not', () => {
   assert.ok(invalid.some((i) => i.file === 'x.json.1234.dead.tmp' && /stale temp file/.test(i.error)));
   assert.ok(!invalid.some((i) => i.file === 'y.json.1234.beef.tmp'));
 });
+
+test('archiveSettled: moves only what settled over a week ago; listing carries settled_at', () => {
+  const dataDir = makeTmp();
+  store.ensureStore(dataDir, null);
+  const now = new Date('2026-11-10T12:00:00Z');
+  const daysAgo = (n) => new Date(now.getTime() - n * 24 * 60 * 60 * 1000);
+  const create = (title) => store.createRequest(dataDir, { ...CHOICE_INPUT, title }, daysAgo(30));
+
+  const oldAnswer = create('Old answer');
+  store.answerRequest(dataDir, oldAnswer.id, { value: 'json' }, daysAgo(8));
+  const recentAnswer = create('Recent answer');
+  store.answerRequest(dataDir, recentAnswer.id, { value: 'json' }, daysAgo(2));
+  // Answered long ago but withdrawn yesterday: the withdrawal is what counts.
+  const recentWithdrawal = create('Recent withdrawal');
+  store.answerRequest(dataDir, recentWithdrawal.id, { value: 'json' }, daysAgo(20));
+  store.setStatus(dataDir, recentWithdrawal.id, { status: 'withdrawn' }, daysAgo(1));
+  const oldWithdrawal = create('Old withdrawal');
+  store.setStatus(dataDir, oldWithdrawal.id, { status: 'withdrawn' }, daysAgo(9));
+  const stillOpen = create('Still open');
+  // A file from before status_changed_at existed falls back to created.
+  const legacy = create('Legacy superseded');
+  const legacyPath = path.join(dataDir, 'requests', `${legacy.id}.json`);
+  fs.writeFileSync(legacyPath, JSON.stringify({ ...legacy, status: 'superseded' }), 'utf8');
+
+  const listed = Object.fromEntries(store.listRequests(dataDir).requests.map((r) => [r.id, r]));
+  assert.equal(listed[recentAnswer.id].settled_at, daysAgo(2).toISOString());
+  assert.equal(listed[recentWithdrawal.id].settled_at, daysAgo(1).toISOString());
+  assert.equal(listed[legacy.id].settled_at, daysAgo(30).toISOString());
+  assert.equal(listed[stillOpen.id].settled_at, undefined);
+
+  const { archived, errors } = store.archiveSettled(dataDir, now);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(archived.sort(), [oldAnswer.id, oldWithdrawal.id, legacy.id].sort());
+  const live = store.listRequests(dataDir).requests.map((r) => r.id).sort();
+  assert.deepEqual(live, [recentAnswer.id, recentWithdrawal.id, stillOpen.id].sort());
+  assert.equal(store.readRequest(dataDir, oldAnswer.id).archived, true);
+
+  // Archived answers stay in the digest, and a second sweep has nothing to do.
+  assert.match(fs.readFileSync(path.join(dataDir, 'answers', 'myproject.md'), 'utf8'), /Old answer/);
+  assert.deepEqual(store.archiveSettled(dataDir, now).archived, []);
+});
+
+test('digests see requests archived after the archive was first read', () => {
+  const dataDir = makeTmp();
+  store.ensureStore(dataDir, null);
+  const first = store.createRequest(dataDir, { ...CHOICE_INPUT, title: 'First question' });
+  store.answerRequest(dataDir, first.id, { value: 'json' });
+  store.archiveRequest(dataDir, first.id);
+  store.generateDigest(dataDir, 'myproject'); // reads (and keeps) the archive
+
+  const second = store.createRequest(dataDir, { ...CHOICE_INPUT, title: 'Second question' });
+  store.answerRequest(dataDir, second.id, { value: 'json' });
+  store.archiveRequest(dataDir, second.id);
+  // Moved back out by hand: it must not linger in the digest as archived.
+  fs.renameSync(
+    path.join(dataDir, 'requests', 'archive', `${first.id}.json`),
+    path.join(dataDir, 'requests', `${first.id}.json`),
+  );
+  store.setStatus(dataDir, first.id, { status: 'open' });
+
+  const digest = fs.readFileSync(path.join(dataDir, 'answers', 'myproject.md'), 'utf8');
+  assert.match(digest, /Second question/);
+  assert.doesNotMatch(digest, /First question/);
+  assert.equal(store.listAllRequests(dataDir).requests.filter((r) => r.archived).length, 1);
+});

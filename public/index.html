@@ -244,6 +244,7 @@
   .pill.st-unknown { background: var(--gray-soft); color: var(--text-faint); }
   .pill.clarity { background: var(--amber-soft); color: var(--amber); }
   .list-empty { padding: 40px 16px; text-align: center; color: var(--text-faint); }
+  .list-note { padding: 12px 16px; font-size: 12px; text-align: center; color: var(--text-faint); }
 
   /* ---------- detail ---------- */
   #detail-pane { overflow-y: auto; }
@@ -660,11 +661,13 @@ let detailDirty = false;           // user has unsaved input in the detail form
 let renderedDetailJson = null;     // serialized request as last rendered in detail
 let collectAnswer = null;          // set by renderDetail for the current form
 const intakeDrafts = new Map();    // preserve replies across refresh, priority and project changes
+const HISTORY_DAYS = 7;            // the server archives questions settled longer ago than this
 
 const $ = (sel) => document.querySelector(sel);
 const notificationTracker = InboxNotifications.createTracker();
 const notificationSound = InboxNotifications.createSound(window, renderSoundControl);
-let fetchingState = false;
+let stateInFlight = null;          // the refresh running now
+let stateQueued = null;            // one more refresh, started when it finishes
 
 function renderSoundControl() {
   const button = $('#btn-sound');
@@ -1006,10 +1009,22 @@ function isToday(iso) {
 
 /* ========================= fetch + poll ========================= */
 
-async function fetchState() {
-  if (fetchingState) return; // keep overlapping polls from accepting stale snapshots
-  fetchingState = true;
-  try { await refreshState(); } finally { fetchingState = false; }
+// Refreshes never overlap, so a slow snapshot cannot land after a newer one.
+// A call made while one is running queues exactly one more and resolves after
+// it: the snapshot that was already in flight may predate the answer the
+// caller just saved, and returning early left it on screen until the next poll.
+function fetchState() {
+  if (!stateInFlight) {
+    stateInFlight = refreshState().finally(() => { stateInFlight = null; });
+    return stateInFlight;
+  }
+  if (!stateQueued) {
+    stateQueued = stateInFlight.then(() => {
+      stateQueued = null;
+      return fetchState();
+    });
+  }
+  return stateQueued;
 }
 
 async function refreshState() {
@@ -1089,6 +1104,17 @@ function showMirrorWarnings(warnings) {
 /* ========================= counts + tabs ========================= */
 
 const SETTLED_STATUSES = ['answered', 'withdrawn', 'superseded'];
+const HISTORY_FILTERS = ['answered', 'history'];
+
+// When a record left the active lists: settled_at for questions (set by the
+// server), the last update for resolved submissions.
+function settledTime(r) {
+  return r.kind === 'submission' ? r.updated : r.settled_at;
+}
+
+function settledRecently(r) {
+  return Date.now() - Date.parse(settledTime(r)) <= HISTORY_DAYS * 24 * 60 * 60 * 1000;
+}
 
 // "Waiting on agent": returned for rewrite, plus any status we don't
 // recognize (some agent is presumably doing something with it).
@@ -1117,14 +1143,14 @@ function matchesFilter(r) {
   if (r.kind === 'submission') {
     if (activeFilter === 'agents') return !['closed', 'withdrawn'].includes(r.status);
     if (activeFilter === 'updates') return r.unread;
-    if (activeFilter === 'history') return ['closed', 'withdrawn'].includes(r.status);
+    if (activeFilter === 'history') return ['closed', 'withdrawn'].includes(r.status) && settledRecently(r);
     return activeFilter === 'all';
   }
   switch (activeFilter) {
     case 'needs': return r.status === 'open';
     case 'blocking': return r.status === 'open' && r.blocking === true;
-    case 'answered': return r.status === 'answered';
-    case 'history': return SETTLED_STATUSES.includes(r.status);
+    case 'answered': return r.status === 'answered' && settledRecently(r);
+    case 'history': return SETTLED_STATUSES.includes(r.status) && settledRecently(r);
     case 'agents': return r.status === 'returned';
     case 'updates': return false;
     default: return true; // All: includes withdrawn/superseded/unknown
@@ -1140,6 +1166,10 @@ function matchesSearch(r) {
 const URGENCY_RANK = { high: 0, medium: 1, low: 2 };
 
 function sortRequests(a, b) {
+  // Answered and History: what you settled last comes first, across projects.
+  if (HISTORY_FILTERS.includes(activeFilter)) {
+    return String(settledTime(b) || '').localeCompare(String(settledTime(a) || ''));
+  }
   if (a.kind === 'submission' || b.kind === 'submission') {
     const ranks = { next_check: 0, planned: 1, later: 2, high: 0, medium: 1, low: 2 };
     if (activeFilter === 'updates') return String(b.updated || b.created).localeCompare(String(a.updated || a.created));
@@ -1172,16 +1202,26 @@ function clarityPill(r) {
   return h('span', { class: 'pill clarity', title: r.clarity_warnings.join('\n') }, 'clarity');
 }
 
+// Under Answered and History, so an older answer is not hunted for in the app.
+function archiveNote() {
+  return h('li', { class: 'list-note' },
+    `Showing the last ${HISTORY_DAYS} days. Older answers are moved to the archive ` +
+    '(requests\\archive in the inbox data folder) and must be opened outside the app.');
+}
+
 function renderList() {
   const list = $('#request-list');
   list.replaceChildren();
   const rows = visibleRequests();
+  const history = HISTORY_FILTERS.includes(activeFilter);
   if (rows.length === 0) {
     list.append(h('li', { class: 'list-empty' },
       searchQuery ? 'No messages match your search.' : ({ needs: 'Nothing needs your answer right now.',
         agents: 'No active submissions. Use Send to agents to add a question or idea.',
         updates: "You're caught up. New agent replies will appear here.",
-        history: 'No resolved messages yet.' }[activeFilter] || 'Nothing here yet.')));
+        answered: `Nothing answered in the last ${HISTORY_DAYS} days.`,
+        history: `Nothing resolved in the last ${HISTORY_DAYS} days.` }[activeFilter] || 'Nothing here yet.')));
+    if (history) list.append(archiveNote());
     return;
   }
   for (const r of rows) {
@@ -1202,12 +1242,14 @@ function renderList() {
     },
       h('div', { class: 'row-top' },
         h('span', { class: 'row-title' }, r.title || '(untitled)'),
-        h('span', { class: 'row-age' }, relAge(r.created)),
+        h('span', { class: 'row-age', title: history ? `asked ${localStamp(r.created)}` : '' },
+          history ? `${r.status === 'answered' ? 'answered' : 'resolved'} ${relAge(settledTime(r))}` : relAge(r.created)),
       ),
       h('div', { class: 'row-badges' }, badges),
     );
     list.append(row);
   }
+  if (history) list.append(archiveNote());
 }
 
 function selectRequest(id) {

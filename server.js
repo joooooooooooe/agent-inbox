@@ -23,6 +23,24 @@ const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
 const ACTION_ROUTE = /^\/api\/requests\/([^/]+)\/(answer|status|archive)$/;
 
 const BOOT = store.ensureStore(DATA_DIR, PROTOCOL_SOURCE);
+const ARCHIVE_SWEEP_MS = 60 * 60 * 1000;
+
+// Questions settled more than a week ago move to requests\archive, where
+// agents and digests still find them. The app only shows the last week, and
+// every poll reads the whole live folder, so it must not grow forever.
+function archiveOldSettled() {
+  try {
+    const { archived, errors } = store.archiveSettled(DATA_DIR);
+    if (archived.length > 0) {
+      console.log(`[agent-inbox] archived ${archived.length} question(s) settled over a week ago`);
+    }
+    for (const e of errors) console.warn(`[agent-inbox] could not archive ${e}`);
+  } catch (err) {
+    console.warn(`[agent-inbox] archive sweep failed: ${err.message}`);
+  }
+}
+archiveOldSettled();
+setInterval(archiveOldSettled, ARCHIVE_SWEEP_MS).unref();
 
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
