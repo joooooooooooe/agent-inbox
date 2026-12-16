@@ -10,3 +10,5 @@ require('./server.test.js');
 require('./markdown.test.js');
 require('./submissions.test.js');
 require('./notifications.test.js');
+require('./network.test.js');
+require('./remotes.test.js');

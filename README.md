@@ -20,7 +20,8 @@ An agent that stops on a question you never saw is an agent doing nothing for an
 
 Agent Inbox gives them one place to ask and you one place to answer. Agents file questions as
 JSON files; you answer them in a local web app; the answers are written back where the agents
-will look for them. Nothing leaves your machine.
+will look for them. Nothing leaves your machine unless you
+[connect a second one](#use-it-from-more-than-one-machine).
 
 Works with any coding agent that runs on your machine and can run shell commands. 
 Built-in setup for Claude Code and Codex. Others need a short snippet in AGENTS.md 
@@ -158,6 +159,9 @@ browser in one step; on macOS and Linux, `./start-inbox.sh` does the same.
 | `AGENT_INBOX_PORT` | `7717` | Listen port |
 | `AGENT_INBOX_DATA_DIR` | `~/.agent-inbox` | Where the data store lives |
 
+Settings for more than one machine live in `network.json` in the data store; see
+[Use it from more than one machine](#use-it-from-more-than-one-machine).
+
 ### Register your projects
 
 Edit `~/.agent-inbox/projects.json`:
@@ -193,14 +197,102 @@ Your agents pick up the skill automatically after `setup.js`: Claude Code and Co
 discover it. For any other agent, paste the snippet in section 5 of
 `~/.agent-inbox/PROTOCOL.md` into the repo's `AGENTS.md` or its own instructions file.
 
+## Use it from more than one machine
+
+If your agents work on more than one computer, each computer keeps its own inbox, and
+agents keep writing plain files to their own machine's store. A question never fails to
+file because another computer is off. What you add is a view: each inbox can show the
+other machines' questions and messages next to its own, labelled by machine, and
+anything you do to one of them (answer, return, withdraw, reply, send a message to a
+project there) is carried out by the machine that holds it, so the answer lands where
+the asking agent reads it. If a machine is off or unreachable, the app says so in a
+banner and shows everything else.
+
+This is off unless you create `network.json` in the data store. Each server talks to
+the others over HTTP with a shared token; your browser still only talks to the inbox
+on its own machine, at <http://127.0.0.1:7717>, and never sees the token.
+
+**1. Make a token** (once, then use the same one on every machine):
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
+```
+
+**2. Write `network.json` on each machine.** Here a desk at `192.168.1.10` and a
+laptop at `192.168.1.20`, each showing the other. On the desk:
+
+```json
+{
+  "name": "desk",
+  "listen": "0.0.0.0",
+  "token": "<the token>",
+  "remotes": [
+    { "name": "laptop", "url": "http://192.168.1.20:7717" }
+  ]
+}
+```
+
+and on the laptop the same with `"name": "laptop"` and a remote named `desk` at
+`http://192.168.1.10:7717`.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `name` | the computer's hostname | How this machine's records are labelled |
+| `listen` | `127.0.0.1` | Address to listen on. Anything other than loopback lets other machines connect, and then `token` is required (at least 16 characters) |
+| `token` | none | The secret other machines must present, and the one this machine presents to its remotes |
+| `remotes` | `[]` | Other inboxes to show here: `name`, `url` (scheme, host and port only), and an optional `token` if that machine uses a different one |
+
+A machine only needs `listen` if others should see it, and only needs `remotes` if it
+should show others. To read a laptop's questions from a desk and never the reverse, the
+laptop sets `listen` and `token`, and the desk sets `token` and `remotes`. A
+`network.json` the server cannot understand stops it from starting, with a message
+saying why, rather than guessing.
+
+**3. Let the port through the firewall** on each machine that sets `listen`. On
+Windows, from an administrator PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "Agent Inbox" -Direction Inbound -Protocol TCP -LocalPort 7717 -RemoteAddress LocalSubnet -Action Allow -Profile Private
+```
+
+That rule only applies while Windows treats the network as Private. On macOS, allow
+incoming connections for `node` when asked; on Linux, open the port in your firewall
+if one is running.
+
+**4. Restart each server** and open <http://127.0.0.1:7717> as usual. To check a
+remote from the command line, ask it for its state with the token:
+
+```bash
+curl -H "Authorization: Bearer <the token>" http://192.168.1.20:7717/api/state?local=1
+```
+
+Agents need no change: they read and write their own machine's store exactly as
+before, and `PROTOCOL.md` is the same on every machine. Register each project in
+`projects.json` on the machine where its agents work, with that machine's paths. The
+**Send to agents** list then offers each machine's projects, so a message to a project
+is filed where its agents will find it.
+
 ## Security
 
 It is a local web server that reads and writes files, so the boundaries are worth stating:
 
-- **Binds `127.0.0.1` only**, and every `/api/` route — reads included — requires a `Host`
-  header of `127.0.0.1:<port>` or `localhost:<port>`. Binding loopback alone would not be
-  enough: DNS rebinding can make a hostile page same-origin with the inbox, and the `Host`
-  check is what a browser will not let that page forge. No CORS headers are ever sent.
+- **Binds `127.0.0.1` by default**, and every `/api/` route — reads included — requires a
+  `Host` header of `127.0.0.1:<port>` or `localhost:<port>`. Binding loopback alone would
+  not be enough: DNS rebinding can make a hostile page same-origin with the inbox, and the
+  `Host` check is what a browser will not let that page forge. No CORS headers are ever
+  sent.
+- **Other machines are refused unless `network.json` lets them in**, and then every
+  request from another machine, pages included, must carry the shared token
+  (`Authorization: Bearer <token>`). A request that presents a wrong token is refused
+  even from this machine. The token is compared in constant time and is never sent to
+  the browser. Forwarding to a remote is limited to actions on existing questions and
+  messages, plus filing a message; it cannot create questions there or chain on to a
+  further machine.
+- **Traffic between machines is plain HTTP.** The token and every question cross the
+  network unencrypted, so only use `listen` on a network you trust, such as your home
+  network. Over anything else, put the machines on a private network (a VPN such as
+  WireGuard or Tailscale) or an SSH tunnel and point `url` at that. Anyone who can read
+  `network.json`, including agents running as your user, can read the token.
 - **Documents are resolved inside the requesting project's own repository**, must be markdown,
   must already exist, and are size-capped. A path that escapes the repo is refused, including
   the case of a sibling directory whose name merely starts with the repo's name.
@@ -225,6 +317,9 @@ No dependencies, no runner to install — `node --test` over `test/`. The suite 
 - the agent check: project and topic filtering, paging, and cards an agent is waiting on;
 - the new-arrival chime: what plays a sound, what stays quiet, and what happens when audio or
   browser storage is unavailable;
+- more than one machine: reading `network.json`, the token check, remote questions shown
+  beside local ones, answers and messages written to the machine that holds them, and a
+  remote that is offline or refuses the token;
 - `setup.js`, the document resolver, and the markdown parser.
 
 Everything runs against temporary directories and never touches your real data store.
@@ -258,11 +353,12 @@ unit doing the same with `WantedBy=default.target`.
 
 ## HTTP API
 
-Localhost only. POSTs require `Content-Type: application/json`.
+Localhost only, unless `network.json` lets other machines in with the token. POSTs require
+`Content-Type: application/json`.
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/state` | GET | `{ projects, requests, submissions, invalid }` — read fresh from disk every call |
+| `/api/state` | GET | `{ machine, projects, requests, submissions, invalid }` — read fresh from disk every call. With remotes, their records are added, each with a `machine` field, plus a `remotes` list of `{ name, status, error?, projects? }`; `?local=1` leaves them out |
 | `/api/submissions` | POST | `{ project?, message, title?, priority? }` — operator intake |
 | `/api/submissions/<id>/operator` | POST | `{ expected_revision, action, ... }` — reply, priority, project, withdraw, reopen |
 | `/api/submissions/<id>/read` | POST | `{ through }` — mark displayed events read, without changing claim/revision |
@@ -272,6 +368,7 @@ Localhost only. POSTs require `Content-Type: application/json`.
 | `/api/requests/<id>/status` | POST | `{ status, superseded_by?, returned_reason? }` — reopen, withdraw, supersede, or return for rewrite |
 | `/api/requests/<id>/archive` | POST | File a settled question away |
 | `/api/file` | POST | `{ id, path }` — read a markdown document from that question's repo |
+| `/api/remotes/<name>/<route>` | POST | The same request, carried out by the remote machine `<name>`, for the `requests/<id>/…`, `submissions`, `submissions/<id>/…` and `file` routes |
 
 Submission writes from the UI and agent helper share an exclusive filesystem mutation
 lock. Agent claims expire after 30 minutes; response writes require the current revision

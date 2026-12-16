@@ -12,16 +12,18 @@
     return {
       update(state) {
         let incoming = false;
+        // Ids are unique only within one machine.
+        const keyOf = (r) => (r.machine ? `${r.machine}/${r.id}` : r.id);
         for (const r of state.requests || []) {
           const fingerprint = JSON.stringify([
             r.status, r.title, r.ask, r.background, r.options, r.recommended, r.blocking,
           ]);
-          if (r.status === 'open' && !r.archived && questions.get(r.id) !== fingerprint) incoming = true;
-          questions.set(r.id, fingerprint);
+          if (r.status === 'open' && !r.archived && questions.get(keyOf(r)) !== fingerprint) incoming = true;
+          questions.set(keyOf(r), fingerprint);
         }
         for (const s of state.submissions || []) {
           (s.events || []).forEach((event, index) => {
-            const key = JSON.stringify([s.id, index, event.at, event.actor, event.message]);
+            const key = JSON.stringify([keyOf(s), index, event.at, event.actor, event.message]);
             if (event.actor === 'agent' && index > (s.seen_event ?? -1) && !events.has(key)) incoming = true;
             events.add(key);
           });

@@ -101,3 +101,10 @@ test('unavailable audio, blocked storage and rejected audio activation fail grac
   assert.equal(await blocked.unlock(), false);
   assert.equal(blocked.play(), false);
 });
+
+test('the same id on two machines is two questions', () => {
+  const tracker = createTracker();
+  tracker.update(snapshot([question('shared-id')]));
+  assert.equal(tracker.update(snapshot([question('shared-id'), question('shared-id', { machine: 'other' })])), true);
+  assert.equal(tracker.update(snapshot([question('shared-id'), question('shared-id', { machine: 'other' })])), false);
+});

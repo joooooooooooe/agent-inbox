@@ -129,7 +129,7 @@
   .btn.danger { color: var(--red); }
   .btn.small { padding: 4px 10px; font-size: 12.5px; }
 
-  #offline-banner {
+  #offline-banner, #remote-banner {
     background: var(--amber-soft);
     color: var(--amber);
     text-align: center;
@@ -232,6 +232,7 @@
       color: hsl(var(--proj-h, 220) 60% 75%);
     }
   }
+  .pill.machine { background: var(--gray-soft); color: var(--text-dim); text-transform: none; font-size: 11.5px; font-weight: 560; }
   .pill.blocking { background: var(--red-soft); color: var(--red); }
   .pill.urg-high { background: var(--red-soft); color: var(--red); }
   .pill.urg-medium { background: var(--amber-soft); color: var(--amber); }
@@ -582,6 +583,7 @@
 </header>
 
 <div id="offline-banner" hidden>Server unreachable — showing last known data.</div>
+<div id="remote-banner" hidden></div>
 
 <div class="toolbar">
   <nav class="tabs" id="tabs">
@@ -707,7 +709,7 @@ function h(tag, attrs, ...kids) {
    paths into links. Returns an array of nodes — never an HTML string, per
    the XSS invariant above. */
 
-function linkedText(str, requestId) {
+function linkedText(str, record) {
   return Linkify.splitMarkdownPaths(str).map((part) => {
     if (part.type === 'text') return document.createTextNode(part.value);
     return h('a', {
@@ -716,7 +718,7 @@ function linkedText(str, requestId) {
       title: `Read ${part.value}`,
       onclick: (ev) => {
         ev.preventDefault();
-        openMarkdown(requestId, part.value, ev.currentTarget);
+        openMarkdown(record, part.value, ev.currentTarget);
       },
     }, part.value);
   });
@@ -851,12 +853,12 @@ async function copySectionLink(slug) {
 // The document on screen, so a copied section link can name it.
 let openDocPath = null;
 
-async function openMarkdown(requestId, reference, anchor) {
+async function openMarkdown(record, reference, anchor) {
   const { path: filePath, section } = splitSection(reference);
   const previous = anchor.textContent;
   anchor.classList.add('busy');
   try {
-    const res = await api('/api/file', { id: requestId, path: filePath });
+    const res = await api(apiUrl(record.machine, '/file'), { id: record.id, path: filePath });
     if (!res.ok) {
       anchor.textContent = `${previous} — ${apiErrorText(res, `open ${filePath}`)}`;
       anchor.classList.add('failed');
@@ -952,9 +954,49 @@ function hueFor(slug) {
   return assignedHues[key] !== undefined ? assignedHues[key] : projectHue(key);
 }
 
-function projectName(slug) {
-  const p = state.projects && state.projects.projects && state.projects.projects[slug];
+/* ========================= machines =========================
+   Records from other machines carry `machine`; ids are unique only within
+   one machine, so records are keyed and acted on through their machine. */
+
+function multiMachine() {
+  return Array.isArray(state.remotes) && state.remotes.length > 0;
+}
+
+function recKey(r) {
+  return r.machine ? `${r.machine}/${r.id}` : r.id;
+}
+
+function apiUrl(machine, route) {
+  return machine ? `/api/remotes/${encodeURIComponent(machine)}${route}` : `/api${route}`;
+}
+
+function machineLabel(r) {
+  return r.machine || state.machine || 'this machine';
+}
+
+function machinePill(r) {
+  if (!multiMachine()) return null;
+  return h('span', { class: 'pill machine', title: `Filed on ${machineLabel(r)}` }, machineLabel(r));
+}
+
+function registryFor(machine) {
+  if (!machine) return state.projects;
+  const remote = (state.remotes || []).find((x) => x.name === machine);
+  return remote && remote.projects;
+}
+
+function projectName(slug, machine) {
+  const registry = registryFor(machine);
+  const p = registry && registry.projects && registry.projects[slug];
   return (p && typeof p.name === 'string' && p.name) ? p.name : slug;
+}
+
+function renderRemoteBanner() {
+  const down = (state.remotes || []).filter((r) => r.status !== 'online');
+  const banner = $('#remote-banner');
+  banner.hidden = down.length === 0;
+  banner.textContent = down.map((r) =>
+    `${r.error || `${r.name} is not responding`}. Its questions and messages are hidden until it responds.`).join(' ');
 }
 
 function labelFor(response, key) {
@@ -1159,7 +1201,7 @@ function matchesFilter(r) {
 
 function matchesSearch(r) {
   if (!searchQuery) return true;
-  const hay = `${r.title || ''} ${r.ask || r.message || ''} ${r.project || ''} ${projectName(r.project)}`.toLowerCase();
+  const hay = `${r.title || ''} ${r.ask || r.message || ''} ${r.project || ''} ${projectName(r.project, r.machine)} ${multiMachine() ? machineLabel(r) : ''}`.toLowerCase();
   return hay.includes(searchQuery);
 }
 
@@ -1225,7 +1267,7 @@ function renderList() {
     return;
   }
   for (const r of rows) {
-    const badges = [h('span', { class: 'pill project' }, projectName(r.project))];
+    const badges = [machinePill(r), h('span', { class: 'pill project' }, projectName(r.project, r.machine))].filter(Boolean);
     if (r.status === 'open' && r.blocking === true) badges.push(h('span', { class: 'pill blocking' }, 'blocking'));
     if (['high', 'medium', 'low'].includes(r.urgency)) badges.push(h('span', { class: `pill urg-${r.urgency}` }, r.urgency));
     if (r.kind === 'submission') {
@@ -1236,9 +1278,9 @@ function renderList() {
     if (clarity) badges.push(clarity);
     badges.push(statusPill(r));
     const row = h('li', {
-      class: `row${r.id === selectedId ? ' selected' : ''}`,
+      class: `row${recKey(r) === selectedId ? ' selected' : ''}`,
       style: `--proj-h:${hueFor(r.project)}`,
-      onclick: () => selectRequest(r.id),
+      onclick: () => selectRequest(recKey(r)),
     },
       h('div', { class: 'row-top' },
         h('span', { class: 'row-title' }, r.title || '(untitled)'),
@@ -1252,8 +1294,8 @@ function renderList() {
   if (history) list.append(archiveNote());
 }
 
-function selectRequest(id) {
-  selectedId = id;
+function selectRequest(key) {
+  selectedId = key;
   detailDirty = false;
   renderedDetailJson = null;
   $('#main').classList.add('show-detail');
@@ -1264,7 +1306,7 @@ function selectRequest(id) {
 /* ========================= detail ========================= */
 
 function getSelected() {
-  return allRecords().find((r) => r.id === selectedId) || null;
+  return allRecords().find((r) => recKey(r) === selectedId) || null;
 }
 
 function syncDetail(force = false) {
@@ -1300,12 +1342,12 @@ function metaLine(req) {
     bits.join(' · '), ' · ', h('span', { class: 'id' }, req.id));
 }
 
-function bulletSection(title, items, requestId) {
+function bulletSection(title, items, record) {
   if (!Array.isArray(items) || items.length === 0) return null;
   return h('div', { class: 'section' },
     h('h3', {}, title),
     h('ul', { class: 'bullets' },
-      items.map((s) => h('li', {}, ...linkedText(String(s), requestId)))),
+      items.map((s) => h('li', {}, ...linkedText(String(s), record)))),
   );
 }
 
@@ -1415,7 +1457,7 @@ function technicalContextSection(req) {
   return h('div', { class: 'section' },
     h('details', { class: 'tech-notes' },
       h('summary', {}, `Agent-to-agent notes (technical) — ${req.technical_context.length}`),
-      h('ul', {}, req.technical_context.map((s) => h('li', {}, ...linkedText(String(s), req.id)))),
+      h('ul', {}, req.technical_context.map((s) => h('li', {}, ...linkedText(String(s), req)))),
     ),
   );
 }
@@ -1445,7 +1487,7 @@ async function submitAnswer(req, notesEl, errorBox, submitBtn, force = false) {
 
   submitBtn.disabled = true;
   try {
-    const res = await api(`/api/requests/${encodeURIComponent(req.id)}/answer`, body);
+    const res = await api(apiUrl(req.machine, `/requests/${encodeURIComponent(req.id)}/answer`), body);
     if (res.status === 409 && !force) {
       const msg = res.data && res.data.error ? res.data.error : 'This request is no longer open.';
       if (/archived/i.test(msg)) {
@@ -1477,7 +1519,7 @@ async function submitAnswer(req, notesEl, errorBox, submitBtn, force = false) {
 
 async function changeStatus(req, status, extra = {}) {
   const body = { status, ...extra };
-  const res = await api(`/api/requests/${encodeURIComponent(req.id)}/status`, body);
+  const res = await api(apiUrl(req.machine, `/requests/${encodeURIComponent(req.id)}/status`), body);
   if (!res.ok) {
     toast(apiErrorText(res, 'Status change'), 'error');
     return;
@@ -1505,7 +1547,7 @@ function returnForRewrite(req) {
 }
 
 async function archiveRequest(req) {
-  const res = await api(`/api/requests/${encodeURIComponent(req.id)}/archive`, {});
+  const res = await api(apiUrl(req.machine, `/requests/${encodeURIComponent(req.id)}/archive`), {});
   if (!res.ok) {
     toast(apiErrorText(res, 'Archiving'), 'error');
     return;
@@ -1528,7 +1570,8 @@ function renderDetail(req) {
     'This request changed on disk while you were typing. Submitting will overwrite; reselect it to reload.'));
 
   kids.push(h('div', { class: 'row-badges' },
-    h('span', { class: 'pill project', style: `--proj-h:${hueFor(req.project)}` }, projectName(req.project)),
+    machinePill(req),
+    h('span', { class: 'pill project', style: `--proj-h:${hueFor(req.project)}` }, projectName(req.project, req.machine)),
     req.status === 'open' && req.blocking === true ? h('span', { class: 'pill blocking' }, 'blocking') : null,
     ['high', 'medium', 'low'].includes(req.urgency) ? h('span', { class: `pill urg-${req.urgency}` }, req.urgency) : null,
     statusPill(req),
@@ -1538,10 +1581,10 @@ function renderDetail(req) {
 
   kids.push(h('div', { class: 'section' },
     h('h3', {}, 'Ask'),
-    h('div', { class: 'ask-text' }, ...linkedText(req.ask || '(no ask text)', req.id)),
+    h('div', { class: 'ask-text' }, ...linkedText(req.ask || '(no ask text)', req)),
   ));
-  kids.push(bulletSection('Background', req.background, req.id));
-  kids.push(bulletSection('When answered, the agent will', req.on_answered, req.id));
+  kids.push(bulletSection('Background', req.background, req));
+  kids.push(bulletSection('When answered, the agent will', req.on_answered, req));
   kids.push(technicalContextSection(req));
 
   if (req.status === 'open') {
@@ -1636,17 +1679,37 @@ function intakeStatus(s) {
   return { submitted: 'Awaiting pickup', waiting: 'Needs your answer', routed: 'Linked to planned work',
     deferred: 'Deferred', closed: 'Resolved', withdrawn: 'Withdrawn' }[s.status] || s.status;
 }
-function populateProjects(select, selected = 'unassigned') {
-  const projects = new Set(Object.keys(state.projects?.projects || {}));
-  for (const s of allRecords()) if (s.project && s.project !== 'unassigned') projects.add(s.project);
-  if (selected !== 'unassigned') projects.add(selected);
+// Option values are a bare slug for this machine and "<machine>/<slug>" for a
+// remote one; neither a slug nor a machine name can contain "/".
+function projectChoice(value) {
+  const at = value.indexOf('/');
+  return at < 0 ? { machine: undefined, project: value } : { machine: value.slice(0, at), project: value.slice(at + 1) };
+}
+// Lists this machine's projects, plus every online remote's when onlyMachine
+// is undefined. A message stays on its machine, so changing its project only
+// offers that machine's projects (onlyMachine: its name, or null for local).
+function populateProjects(select, selected = 'unassigned', onlyMachine) {
+  const machines = onlyMachine !== undefined ? [onlyMachine || undefined]
+    : [undefined, ...(state.remotes || []).filter((r) => r.status === 'online').map((r) => r.name)];
+  const options = [];
+  for (const machine of machines) {
+    const projects = new Set(Object.keys(registryFor(machine)?.projects || {}));
+    for (const r of allRecords()) {
+      if (r.machine === machine && r.project && r.project !== 'unassigned') projects.add(r.project);
+    }
+    if (!machine && selected !== 'unassigned' && !selected.includes('/')) projects.add(selected);
+    for (const p of [...projects].sort()) {
+      const suffix = multiMachine() && onlyMachine === undefined ? ` · ${machineLabel({ machine })}` : '';
+      options.push({ value: machine && onlyMachine === undefined ? `${machine}/${p}` : p, label: `${projectName(p, machine)}${suffix}` });
+    }
+  }
   select.replaceChildren(h('option', { value: 'unassigned' }, 'Not sure — route it for me'),
-    ...[...projects].sort().map((p) => h('option', { value: p }, projectName(p))));
+    ...options.map((o) => h('option', { value: o.value }, o.label)));
   select.value = selected;
 }
 function openIntake() {
   $('#intake-form').reset();
-  const projects = new Set(allRecords().map((r) => r.project).filter((p) => p !== 'unassigned'));
+  const projects = new Set(allRecords().filter((r) => !r.machine).map((r) => r.project).filter((p) => p !== 'unassigned'));
   populateProjects($('#intake-project'), state.projects?.default_project || (projects.size === 1 ? [...projects][0] : 'unassigned'));
   $('#priority-help').textContent = PRIORITY_HELP.planned;
   $('#intake-error').hidden = true;
@@ -1663,20 +1726,21 @@ async function submitIntake(ev) {
   error.hidden = true;
   button.disabled = true;
   try {
-    const res = await api('/api/submissions', { project: $('#intake-project').value,
+    const { machine, project } = projectChoice($('#intake-project').value);
+    const res = await api(apiUrl(machine, '/submissions'), { project,
       message: $('#intake-message').value, title: $('#intake-title').value, priority: $('#intake-priority').value });
     if (!res.ok) { error.textContent = apiErrorText(res, 'Sending'); error.hidden = false; return; }
     $('#intake-dialog').close();
     activateFilter('agents');
     await fetchState();
-    selectRequest(res.data.submission.id);
+    selectRequest(recKey({ machine, id: res.data.submission.id }));
     toast('Saved for the next eligible agent checkpoint.');
   } finally { button.disabled = false; }
 }
 async function changeIntake(s, action, extra = {}) {
-  const res = await api(`/api/submissions/${encodeURIComponent(s.id)}/operator`, { action, expected_revision: s.revision, ...extra });
+  const res = await api(apiUrl(s.machine, `/submissions/${encodeURIComponent(s.id)}/operator`), { action, expected_revision: s.revision, ...extra });
   if (!res.ok) { toast(apiErrorText(res, 'Updating the submission'), 'error'); return false; }
-  if (action === 'reply') intakeDrafts.delete(s.id);
+  if (action === 'reply') intakeDrafts.delete(recKey(s));
   detailDirty = false;
   renderedDetailJson = null;
   await fetchState();
@@ -1687,7 +1751,7 @@ function renderIntake(s) {
   const detail = $('#detail');
   const kids = [h('div', { class: 'updated-hint', id: 'updated-hint', hidden: 'hidden' },
     'This submission changed while you were typing. Your draft is preserved. Reselect it to load the current version before sending.'),
-    h('div', { class: 'row-badges' }, h('span', { class: 'pill project', style: `--proj-h:${hueFor(s.project)}` }, s.project === 'unassigned' ? 'Project not assigned' : projectName(s.project)),
+    h('div', { class: 'row-badges' }, machinePill(s), h('span', { class: 'pill project', style: `--proj-h:${hueFor(s.project)}` }, s.project === 'unassigned' ? 'Project not assigned' : projectName(s.project, s.machine)),
       h('span', { class: 'pill st-open' }, intakeStatus(s))),
     h('div', { class: 'detail-title' }, s.title),
     h('div', { class: 'detail-meta' }, `From you · ${localStamp(s.created)}`),
@@ -1698,21 +1762,21 @@ function renderIntake(s) {
   else if (s.status === 'submitted' || s.status === 'checking') kids.push(h('div', { class: 'detail-meta' },
     'Awaiting pickup at an eligible agent checkpoint. No agent is automatically launched.'));
   if (s.work) kids.push(h('div', { class: 'section' }, h('h3', {}, 'Work destination — scheduling is not completion'),
-    h('div', {}, `Owner: ${s.work.owner}`), h('div', {}, ...linkedText(s.work.reference, s.id))));
+    h('div', {}, `Owner: ${s.work.owner}`), h('div', {}, ...linkedText(s.work.reference, s))));
   for (const requestId of s.request_ids || []) {
-    const question = (state.requests || []).find((r) => r.id === requestId);
+    const question = (state.requests || []).find((r) => r.id === requestId && r.machine === s.machine);
     kids.push(h('button', { class: 'btn small', type: 'button', onclick: () => {
       if (!question) { toast('This question is archived or unavailable; its record remains in the request archive.', 'warn'); return; }
       activateFilter(question.status === 'open' ? 'needs' : 'all');
-      selectRequest(requestId);
+      selectRequest(recKey(question));
     } }, `Related question: ${question?.title || requestId}`));
   }
   if (s.events.length) kids.push(h('div', { class: 'section' }, h('h3', {}, 'Conversation'),
     s.events.map((e) => h('div', { class: `answer-card ${e.actor === 'agent' ? 'recorded' : ''}`, style: 'margin-bottom:10px' },
       h('div', { class: 'answer-when' }, `${e.actor === 'operator' ? 'You' : `Agent · ${e.owner || 'unknown'}`} · ${localStamp(e.at)}`),
-      h('div', { class: 'answer-notes', style: 'white-space:pre-wrap' }, ...linkedText(e.message, s.id))))));
+      h('div', { class: 'answer-notes', style: 'white-space:pre-wrap' }, ...linkedText(e.message, s))))));
   if (s.unread) kids.push(h('button', { class: 'btn small', type: 'button', onclick: async () => {
-    const res = await api(`/api/submissions/${encodeURIComponent(s.id)}/read`, { through: s.events.length - 1 });
+    const res = await api(apiUrl(s.machine, `/submissions/${encodeURIComponent(s.id)}/read`), { through: s.events.length - 1 });
     if (!res.ok) toast(apiErrorText(res, 'Marking read'), 'error'); else await fetchState();
   } }, 'Mark updates read'));
   const priority = h('select', { id: 'detail-priority' }, Object.entries(PRIORITY_LABELS).map(([value, label]) => h('option', { value }, label)));
@@ -1723,13 +1787,13 @@ function renderIntake(s) {
     h('div', { class: 'detail-meta', style: 'margin-top:6px' }, PRIORITY_HELP[s.priority])));
   priority.addEventListener('change', () => { detailDirty = true; });
   const project = h('select', { id: 'detail-project' });
-  populateProjects(project, s.project);
+  populateProjects(project, s.project, s.machine || null);
   kids.push(h('details', {}, h('summary', { style: 'cursor:pointer;color:var(--text-dim)' }, 'Change project'),
     h('div', { class: 'actions' }, project, h('button', { class: 'btn small', type: 'button', onclick: () => changeIntake(s, 'project', { project: project.value }) }, 'Assign project'))));
   project.addEventListener('change', () => { detailDirty = true; });
   const reply = h('textarea', { id: 'intake-reply', maxlength: '20000', placeholder: 'Add context or correct the interpretation…' });
-  reply.value = intakeDrafts.get(s.id) || '';
-  reply.addEventListener('input', () => { intakeDrafts.set(s.id, reply.value); detailDirty = true; });
+  reply.value = intakeDrafts.get(recKey(s)) || '';
+  reply.addEventListener('input', () => { intakeDrafts.set(recKey(s), reply.value); detailDirty = true; });
   const replyButton = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     replyButton.disabled = true;
     try { await changeIntake(s, 'reply', { message: reply.value }); } finally { replyButton.disabled = false; }
@@ -1786,6 +1850,7 @@ renderSoundControl();
 function renderAll() {
   assignProjectHues();
   renderCounts();
+  renderRemoteBanner();
   renderList();
   renderProblems();
   syncDetail();
