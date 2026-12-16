@@ -401,3 +401,10 @@ test('GET /notifications.js serves the chime module referenced by the app shell'
   const shell = await rawRequest({ pathname: '/' });
   assert.match(shell.text, /src="\/notifications.js"/);
 });
+
+test('state names the page version, so an open tab can tell when the page changed', async () => {
+  const first = await rawRequest({ pathname: '/api/state' });
+  const second = await rawRequest({ pathname: '/api/state' });
+  assert.match(first.json.page_version, /^[0-9a-f]{16}$/);
+  assert.strictEqual(second.json.page_version, first.json.page_version);
+});

@@ -3,6 +3,7 @@
 // Agent Inbox HTTP server. Thin layer: all store logic lives in lib/store.js.
 // Binds 127.0.0.1 unless network.json says otherwise; no CORS headers, ever.
 
+const crypto = require('node:crypto');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,6 +20,16 @@ const PORT = Number(process.env.AGENT_INBOX_PORT) || 7717;
 const INDEX_HTML = path.join(__dirname, 'public', 'index.html');
 const PROTOCOL_SOURCE = path.join(__dirname, 'protocol', 'PROTOCOL.md');
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
+
+// An open tab compares this with the version it loaded and reloads when the
+// page's own files change, so old code never acts on records it misreads.
+const PAGE_VERSION = (() => {
+  const hash = crypto.createHash('sha256');
+  for (const f of ['index.html', 'linkify.js', 'markdown.js', 'notifications.js']) {
+    try { hash.update(fs.readFileSync(path.join(__dirname, 'public', f))); } catch (_) { hash.update(f); }
+  }
+  return hash.digest('hex').slice(0, 16);
+})();
 
 const ACTION_ROUTE = /^\/api\/requests\/([^/]+)\/(answer|status|archive)$/;
 
@@ -235,6 +246,7 @@ const server = http.createServer((req, res) => {
         state.submissions = intake.submissions.map(submissions.publicRecord);
         state.invalid.push(...intake.invalid);
         state.machine = NETWORK.name;
+        state.page_version = PAGE_VERSION;
         // Remotes ask with ?local=1, so two machines never fetch each other
         // in a loop and a record is never shown twice.
         const localOnly = new URLSearchParams(String(req.url).split('?')[1] || '').get('local') === '1';

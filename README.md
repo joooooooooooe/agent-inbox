@@ -358,7 +358,7 @@ Localhost only, unless `network.json` lets other machines in with the token. POS
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/state` | GET | `{ machine, projects, requests, submissions, invalid }` — read fresh from disk every call. With remotes, their records are added, each with a `machine` field, plus a `remotes` list of `{ name, status, error?, projects? }`; `?local=1` leaves them out |
+| `/api/state` | GET | `{ machine, page_version, projects, requests, submissions, invalid }` — read fresh from disk every call. An open page reloads itself when `page_version` changes, or shows a banner while you are typing. With remotes, their records are added, each with a `machine` field, plus a `remotes` list of `{ name, status, error?, projects? }`; `?local=1` leaves them out |
 | `/api/submissions` | POST | `{ project?, message, title?, priority? }` — operator intake |
 | `/api/submissions/<id>/operator` | POST | `{ expected_revision, action, ... }` — reply, priority, project, withdraw, reopen |
 | `/api/submissions/<id>/read` | POST | `{ through }` — mark displayed events read, without changing claim/revision |

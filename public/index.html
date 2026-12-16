@@ -129,7 +129,7 @@
   .btn.danger { color: var(--red); }
   .btn.small { padding: 4px 10px; font-size: 12.5px; }
 
-  #offline-banner, #remote-banner {
+  #offline-banner, #remote-banner, #update-banner {
     background: var(--amber-soft);
     color: var(--amber);
     text-align: center;
@@ -584,6 +584,7 @@
 
 <div id="offline-banner" hidden>Server unreachable — showing last known data.</div>
 <div id="remote-banner" hidden></div>
+<div id="update-banner" hidden>The inbox was updated. Finish what you are typing, then reload this page before acting on anything.</div>
 
 <div class="toolbar">
   <nav class="tabs" id="tabs">
@@ -1084,6 +1085,7 @@ async function refreshState() {
     setOffline(true, 'Server unreachable — showing last known data.');
     return; // keep last data on screen
   }
+  if (pageIsOutdated(next.page_version) && reloadUnlessBusy()) return;
   state = next;
   if (notificationTracker.update(next)) notificationSound.play();
   setOffline(false);
@@ -1092,6 +1094,27 @@ async function refreshState() {
   } catch (err) {
     toast(`UI render error: ${err.message}`, 'error');
   }
+}
+
+// The server names the version of this page it serves now; the first one seen
+// is the version this tab is running.
+let loadedPageVersion = null;
+function pageIsOutdated(version) {
+  if (!version) return false;
+  if (loadedPageVersion === null) loadedPageVersion = version;
+  return version !== loadedPageVersion;
+}
+
+// Reloading would drop unsent text, so a busy tab shows a banner instead.
+function reloadUnlessBusy() {
+  const typing = detailDirty || [...intakeDrafts.values()].some((v) => v.trim()) ||
+    $('#intake-dialog').open;
+  if (typing) {
+    $('#update-banner').hidden = false;
+    return false;
+  }
+  location.reload();
+  return true;
 }
 
 function setOffline(off, message) {
