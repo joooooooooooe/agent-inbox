@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const intake = require('./lib/submissions');
 const { check } = require('./lib/check');
+const network = require('./lib/network');
 const HELP = `Agent Inbox: one project check, details only when relevant.
   node agent.js check <project> [--topic words] [--request id (repeatable)]
       [--since ISO-time] [--section replies|next_check|submissions|open_questions]
@@ -20,6 +21,8 @@ const HELP = `Agent Inbox: one project check, details only when relevant.
   node agent.js assign <id> --owner session-name --token T --revision N
       --project slug --message-file UTF8-file
   All commands accept --data-dir path; default is ~/.agent-inbox.
+check also lists open submissions stored on the machines named in network.json, under
+other_machines. Claim and answer those with this helper on that machine.
 Claims last 30 minutes. Claim/renew returns the current revision and token.
 Read the original text, operator replies, and linked answers before acting.
 Only owners triage beyond assigned work. Posting authorizes checking/routing;
@@ -27,7 +30,7 @@ implementation authority follows the message and existing project rules.
 Routed needs a work owner/reference. Waiting needs a linked open human question.
 Closed means the requested outcome is met, not merely scheduled.
 Do not put agent findings in operator answer digests. No agent is auto-launched.`;
-function main(args = process.argv.slice(2)) {
+async function main(args = process.argv.slice(2)) {
   const command = args.shift();
   if (!command || ['help', '--help', '-h'].includes(command)) { console.log(HELP); return; }
   const target = args.shift();
@@ -43,8 +46,11 @@ function main(args = process.argv.slice(2)) {
   }
   const dir = opts['data-dir'] || process.env.AGENT_INBOX_DATA_DIR || path.join(os.homedir(), '.agent-inbox');
   if (command === 'check') {
-    console.log(JSON.stringify(check(dir, target, { topic: opts.topic, requests, since: opts.since,
-      section: opts.section, offset: opts.offset === undefined ? 0 : Number(opts.offset), limit: opts.limit === undefined ? 10 : Number(opts.limit), includeLater: opts.includeLater }), null, 2));
+    const result = check(dir, target, { topic: opts.topic, requests, since: opts.since,
+      section: opts.section, offset: opts.offset === undefined ? 0 : Number(opts.offset), limit: opts.limit === undefined ? 10 : Number(opts.limit), includeLater: opts.includeLater });
+    const { remotes } = network.loadConfig(dir);
+    if (remotes.length) result.other_machines = await network.remoteSubmissions(remotes, target);
+    console.log(JSON.stringify(result, null, 2));
     return;
   }
   if (command === 'show') { console.log(JSON.stringify(intake.read(dir, target), null, 2)); return; }
@@ -62,6 +68,6 @@ function main(args = process.argv.slice(2)) {
   console.log(JSON.stringify(intake[command](dir, target, input), null, 2));
 }
 if (require.main === module) {
-  try { main(); } catch (err) { console.error(err.message); process.exitCode = 1; }
+  main().catch((err) => { console.error(err.message); process.exitCode = 1; });
 }
 module.exports = { main };

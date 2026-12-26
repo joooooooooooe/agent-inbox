@@ -11,7 +11,7 @@ const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const store = require('../lib/store');
 
 const SERVER = path.join(__dirname, '..', 'server.js');
@@ -198,4 +198,15 @@ test('a server set to accept other machines will not start without a token', asy
   const code = await new Promise((resolve) => proc.on('exit', resolve));
   assert.equal(code, 1);
   assert.match(err, /token.*required/);
+});
+
+test('an agent check here shows what was filed on the other machine, and says which machines it could not read', () => {
+  const filed = require('../lib/submissions').create(farDir, { project: 'game', title: 'Notes from far', message: 'Seen while playing' });
+  const run = spawnSync(process.execPath, [path.join(__dirname, '..', 'agent.js'), 'check', 'game', '--data-dir', nearDir], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const machines = Object.fromEntries(JSON.parse(run.stdout).other_machines.map((m) => [m.machine, m]));
+  const shown = machines.far.submissions.find((s) => s.id === filed.id);
+  assert.equal(shown?.message, 'Seen while playing');
+  assert.equal(machines.gone.status, 'offline');
+  assert.equal(machines.impostor.status, 'error');
 });

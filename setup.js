@@ -50,7 +50,7 @@ function runSetup({ homeDir }) {
   const sharedSkillDest = path.join(homeDir, '.agents', 'skills', 'agent-inbox', 'SKILL.md');
   const sharedSkillStatus = installRenderedFile(SKILL_SOURCE, sharedSkillDest, dataDir);
   const toolRoot = path.join(dataDir, 'tools');
-  for (const relative of ['agent.js', 'lib/store.js', 'lib/submissions.js', 'lib/check.js']) {
+  for (const relative of ['agent.js', 'lib/store.js', 'lib/submissions.js', 'lib/check.js', 'lib/network.js']) {
     const destination = path.join(toolRoot, relative);
     const source = fs.readFileSync(path.join(__dirname, relative), 'utf8');
     fs.mkdirSync(path.dirname(destination), { recursive: true });
