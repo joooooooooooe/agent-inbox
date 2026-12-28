@@ -12,3 +12,4 @@ require('./submissions.test.js');
 require('./notifications.test.js');
 require('./network.test.js');
 require('./remotes.test.js');
+require('./drafts.test.js');

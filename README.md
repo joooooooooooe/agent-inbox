@@ -206,7 +206,8 @@ other machines' questions and messages next to its own, labelled by machine, and
 anything you do to one of them (answer, return, withdraw, reply, send a message to a
 project there) is carried out by the machine that holds it, so the answer lands where
 the asking agent reads it. If a machine is off or unreachable, the app says so in a
-banner and shows everything else.
+banner and shows everything else. A card you have open stays open, and unsent text is kept
+in your browser until you send it, even if you open another card or reload the page.
 
 This is off unless you create `network.json` in the data store. Each server talks to
 the others over HTTP with a shared token; your browser still only talks to the inbox

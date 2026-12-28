@@ -663,7 +663,6 @@ let searchQuery = '';
 let detailDirty = false;           // user has unsaved input in the detail form
 let renderedDetailJson = null;     // serialized request as last rendered in detail
 let collectAnswer = null;          // set by renderDetail for the current form
-const intakeDrafts = new Map();    // preserve replies across refresh, priority and project changes
 const HISTORY_DAYS = 7;            // the server archives questions settled longer ago than this
 
 const $ = (sel) => document.querySelector(sel);
@@ -681,6 +680,39 @@ function renderSoundControl() {
   button.title = active ? 'Mute notification chimes' : 'Enable chimes for new agent questions and replies';
   button.disabled = !notificationSound.supported;
   $('#btn-test-sound').disabled = !notificationSound.supported;
+}
+
+/* ========================= drafts =========================
+   Unsent text is stored in the browser on every keystroke and removed only
+   once it has been sent, so losing a card, a machine or the page never loses
+   the text. Keys: answer:<recKey>, reply:<recKey> and new-message. */
+
+const DRAFT_PREFIX = 'agent-inbox-draft:';
+const unstoredDrafts = new Map(); // drafts the browser refused to store; lost with the page
+
+function loadDraft(key) {
+  if (unstoredDrafts.has(key)) return unstoredDrafts.get(key);
+  try { return JSON.parse(localStorage.getItem(DRAFT_PREFIX + key)); } catch (_) { return null; }
+}
+
+function clearDraft(key) {
+  unstoredDrafts.delete(key);
+  try { localStorage.removeItem(DRAFT_PREFIX + key); } catch (_) { /* nothing was stored */ }
+}
+
+function saveDraft(key, fields) {
+  const draft = { ...fields, saved_at: new Date().toISOString() };
+  try {
+    localStorage.setItem(DRAFT_PREFIX + key, JSON.stringify(draft));
+    unstoredDrafts.delete(key);
+  } catch (_) {
+    if (unstoredDrafts.size === 0) toast('The browser refused to store your draft. It is kept only while this page stays open.', 'warn');
+    unstoredDrafts.set(key, draft);
+  }
+}
+
+function restoredNote(draft) {
+  return h('div', { class: 'detail-meta' }, `Restored what you had entered here (${localStamp(draft.saved_at)}). It has not been sent.`);
 }
 
 /* ========================= DOM helper (XSS-safe) =========================
@@ -997,7 +1029,7 @@ function renderRemoteBanner() {
   const banner = $('#remote-banner');
   banner.hidden = down.length === 0;
   banner.textContent = down.map((r) =>
-    `${r.error || `${r.name} is not responding`}. Its questions and messages are hidden until it responds.`).join(' ');
+    `${r.error || `${r.name} is not responding`}. Its questions and messages are hidden until it responds; anything you have typed is kept.`).join(' ');
 }
 
 function labelFor(response, key) {
@@ -1105,9 +1137,9 @@ function pageIsOutdated(version) {
   return version !== loadedPageVersion;
 }
 
-// Reloading would drop unsent text, so a busy tab shows a banner instead.
+// Reloading would interrupt typing, so a busy tab shows a banner instead.
 function reloadUnlessBusy() {
-  const typing = detailDirty || [...intakeDrafts.values()].some((v) => v.trim()) ||
+  const typing = detailDirty || unstoredDrafts.size > 0 ||
     $('#intake-dialog').open;
   if (typing) {
     $('#update-banner').hidden = false;
@@ -1332,16 +1364,34 @@ function getSelected() {
   return allRecords().find((r) => recKey(r) === selectedId) || null;
 }
 
+// The machine holding the selected card, if it is not responding right now.
+function selectedMachineDown() {
+  const at = String(selectedId || '').indexOf('/');
+  const name = at < 0 ? null : selectedId.slice(0, at);
+  return (state.remotes || []).some((r) => r.name === name && r.status !== 'online') ? name : null;
+}
+
 function syncDetail(force = false) {
   const req = getSelected();
   const detail = $('#detail');
+  const down = req ? null : selectedMachineDown();
+  $('#gone-hint')?.remove();
+  // A card can leave the state while it is being read or answered, above all
+  // when its machine misses a refresh. Never take the form away with it.
+  if (!req && (detailDirty || (down && renderedDetailJson !== null))) {
+    detail.prepend(h('div', { class: 'updated-hint', id: 'gone-hint' }, down
+      ? `${down} is not responding. This card stays open and what you type is kept; send it once ${down} is back.`
+      : 'This message is no longer in the inbox. What you typed is still here, so you can copy it.'));
+    return;
+  }
   if (!req) {
     renderedDetailJson = null;
     detailDirty = false;
     collectAnswer = null;
     detail.replaceChildren(h('div', { class: 'detail-placeholder' },
       h('div', { class: 'big' }, '\u{1F4EC}'),
-      h('div', {}, selectedId ? 'This message is no longer available.' : 'Select a message to view it.'),
+      h('div', {}, down ? `${down} is not responding. This message will come back when it does.`
+        : selectedId ? 'This message is no longer available.' : 'Select a message to view it.'),
     ));
     return;
   }
@@ -1408,23 +1458,29 @@ function buildAnswerForm(req) {
   form.append(h('h3', {}, 'Your answer'));
   const errorBox = h('div', { class: 'form-error', hidden: 'hidden' });
   const type = req.response.type;
+  const draftKey = `answer:${recKey(req)}`;
+  const draft = loadDraft(draftKey);
+  const drafted = draft && draft.type === type ? draft.value : null;
   let controls;
   let approvalDecision = null;
+  let currentValue = () => null;     // the answer as entered so far, for the draft
 
   if (type === 'choice') {
-    controls = h('div', {}, optionRows(req, 'radio'));
+    controls = h('div', {}, optionRows(req, 'radio', [drafted]));
+    currentValue = () => controls.querySelector('input:checked')?.value;
     collectAnswer = () => {
       const checked = controls.querySelector('input:checked');
       return checked ? { value: checked.value } : { error: 'Pick one option.' };
     };
   } else if (type === 'multi_select' || type === 'checklist') {
-    controls = h('div', { class: type === 'checklist' ? 'checklist' : '' }, optionRows(req, 'checkbox'));
-    collectAnswer = () => ({
-      value: [...controls.querySelectorAll('input:checked')].map((i) => i.value),
-    });
+    controls = h('div', { class: type === 'checklist' ? 'checklist' : '' }, optionRows(req, 'checkbox', drafted));
+    currentValue = () => [...controls.querySelectorAll('input:checked')].map((i) => i.value);
+    collectAnswer = () => ({ value: currentValue() });
   } else if (type === 'text') {
     const ta = h('textarea', { placeholder: 'Type your answer…' });
+    ta.value = drafted || '';
     controls = h('div', {}, ta);
+    currentValue = () => ta.value;
     collectAnswer = () => {
       const v = ta.value.trim();
       return v ? { value: v } : { error: 'Answer text cannot be empty.' };
@@ -1432,16 +1488,15 @@ function buildAnswerForm(req) {
   } else if (type === 'approval') {
     const approveBtn = h('button', { class: 'approve', type: 'button' }, '✓ Approve');
     const rejectBtn = h('button', { class: 'reject', type: 'button' }, '✗ Reject');
-    approveBtn.addEventListener('click', () => {
-      approvalDecision = 'approve';
-      approveBtn.classList.add('on'); rejectBtn.classList.remove('on');
-      detailDirty = true;
-    });
-    rejectBtn.addEventListener('click', () => {
-      approvalDecision = 'reject';
-      rejectBtn.classList.add('on'); approveBtn.classList.remove('on');
-      detailDirty = true;
-    });
+    const decide = (decision) => {
+      approvalDecision = decision;
+      approveBtn.classList.toggle('on', decision === 'approve');
+      rejectBtn.classList.toggle('on', decision === 'reject');
+    };
+    approveBtn.addEventListener('click', () => { decide('approve'); keepDraft(); });
+    rejectBtn.addEventListener('click', () => { decide('reject'); keepDraft(); });
+    if (drafted) decide(drafted);
+    currentValue = () => approvalDecision;
     controls = h('div', { class: 'segmented' }, approveBtn, rejectBtn);
     collectAnswer = () => approvalDecision
       ? { value: { decision: approvalDecision } }
@@ -1452,6 +1507,16 @@ function buildAnswerForm(req) {
   }
 
   const notes = h('textarea', { placeholder: 'Notes (optional)…', style: 'margin-top:10px' });
+  // A rewrite can change the kind of answer asked for; text typed for the old
+  // kind then moves to the notes instead of being dropped.
+  const orphaned = draft && draft.type !== type && draft.type === 'text' ? draft.value : '';
+  notes.value = [orphaned, draft && draft.notes].filter(Boolean).join('\n\n');
+  function keepDraft() {
+    detailDirty = true;
+    const value = currentValue();
+    if (notes.value || (Array.isArray(value) ? value.length : value)) saveDraft(draftKey, { type, value, notes: notes.value });
+    else clearDraft(draftKey);
+  }
   const submit = h('button', { class: 'btn primary', type: 'button' }, 'Submit answer');
   submit.addEventListener('click', () => submitAnswer(req, notes, errorBox, submit));
   const returnBtn = h('button', {
@@ -1460,8 +1525,12 @@ function buildAnswerForm(req) {
     onclick: () => returnForRewrite(req),
   }, 'Return for rewrite');
 
+  if (draft) {
+    form.append(restoredNote(draft));
+    detailDirty = true;
+  }
   form.append(controls, notes, errorBox, h('div', { class: 'actions' }, submit, returnBtn));
-  form.addEventListener('input', () => { detailDirty = true; });
+  form.addEventListener('input', keepDraft);
   return form;
 }
 
@@ -1493,6 +1562,13 @@ function returnedReasonCard(req) {
     h('div', { class: 'answer-when', style: 'margin-top:6px' },
       'The agent should rewrite this request and set its status back to "open".'),
   );
+}
+
+// A save finished: redraw its card, unless another one was opened meanwhile.
+function markSaved(record) {
+  if (selectedId !== recKey(record)) return;
+  detailDirty = false;
+  renderedDetailJson = null;
 }
 
 async function submitAnswer(req, notesEl, errorBox, submitBtn, force = false) {
@@ -1530,8 +1606,8 @@ async function submitAnswer(req, notesEl, errorBox, submitBtn, force = false) {
       errorBox.hidden = false;
       return;
     }
-    detailDirty = false;
-    renderedDetailJson = null;
+    clearDraft(`answer:${recKey(req)}`);
+    markSaved(req);
     toast('Answer recorded.', 'ok');
     showMirrorWarnings(res.data.mirror_warnings);
     await fetchState();
@@ -1547,8 +1623,7 @@ async function changeStatus(req, status, extra = {}) {
     toast(apiErrorText(res, 'Status change'), 'error');
     return;
   }
-  detailDirty = false;
-  renderedDetailJson = null;
+  markSaved(req);
   toast(status === 'returned' ? 'Returned to the agent for rewrite.' : `Marked ${status}.`, 'ok');
   showMirrorWarnings(res.data.mirror_warnings);
   await fetchState();
@@ -1586,6 +1661,7 @@ async function archiveRequest(req) {
 function renderDetail(req) {
   if (req.kind === 'submission') return renderIntake(req);
   collectAnswer = null;
+  detailDirty = false;               // buildAnswerForm sets it when it restores a draft
   const detail = $('#detail');
   const kids = [];
 
@@ -1685,7 +1761,6 @@ function renderDetail(req) {
   }
 
   detail.replaceChildren(...kids.filter(Boolean));
-  detailDirty = false;
 }
 
 /* ========================= operator submissions ========================= */
@@ -1736,8 +1811,26 @@ function openIntake() {
   populateProjects($('#intake-project'), state.projects?.default_project || (projects.size === 1 ? [...projects][0] : 'unassigned'));
   $('#priority-help').textContent = PRIORITY_HELP.planned;
   $('#intake-error').hidden = true;
+  const draft = loadDraft('new-message');
+  if (draft) {
+    $('#intake-message').value = draft.message;
+    $('#intake-title').value = draft.title;
+    $('#intake-priority').value = draft.priority;
+    $('#priority-help').textContent = PRIORITY_HELP[draft.priority];
+    const project = $('#intake-project');
+    if ([...project.options].some((o) => o.value === draft.project)) project.value = draft.project;
+    else {
+      $('#intake-error').textContent = `"${draft.project}", the project you had picked, is not available right now. Check the project before sending.`;
+      $('#intake-error').hidden = false;
+    }
+  }
   $('#intake-dialog').showModal();
   $('#intake-message').focus();
+}
+function keepNewMessage() {
+  const draft = { message: $('#intake-message').value, title: $('#intake-title').value,
+    priority: $('#intake-priority').value, project: $('#intake-project').value };
+  if (draft.message || draft.title) saveDraft('new-message', draft); else clearDraft('new-message');
 }
 function activateFilter(filter) {
   activeFilter = filter;
@@ -1753,6 +1846,7 @@ async function submitIntake(ev) {
     const res = await api(apiUrl(machine, '/submissions'), { project,
       message: $('#intake-message').value, title: $('#intake-title').value, priority: $('#intake-priority').value });
     if (!res.ok) { error.textContent = apiErrorText(res, 'Sending'); error.hidden = false; return; }
+    clearDraft('new-message');
     $('#intake-dialog').close();
     activateFilter('agents');
     await fetchState();
@@ -1763,9 +1857,8 @@ async function submitIntake(ev) {
 async function changeIntake(s, action, extra = {}) {
   const res = await api(apiUrl(s.machine, `/submissions/${encodeURIComponent(s.id)}/operator`), { action, expected_revision: s.revision, ...extra });
   if (!res.ok) { toast(apiErrorText(res, 'Updating the submission'), 'error'); return false; }
-  if (action === 'reply') intakeDrafts.delete(recKey(s));
-  detailDirty = false;
-  renderedDetailJson = null;
+  if (action === 'reply') clearDraft(`reply:${recKey(s)}`);
+  markSaved(s);
   await fetchState();
   return true;
 }
@@ -1815,13 +1908,18 @@ function renderIntake(s) {
     h('div', { class: 'actions' }, project, h('button', { class: 'btn small', type: 'button', onclick: () => changeIntake(s, 'project', { project: project.value }) }, 'Assign project'))));
   project.addEventListener('change', () => { detailDirty = true; });
   const reply = h('textarea', { id: 'intake-reply', maxlength: '20000', placeholder: 'Add context or correct the interpretation…' });
-  reply.value = intakeDrafts.get(recKey(s)) || '';
-  reply.addEventListener('input', () => { intakeDrafts.set(recKey(s), reply.value); detailDirty = true; });
+  const draftKey = `reply:${recKey(s)}`;
+  const draft = loadDraft(draftKey);
+  reply.value = draft ? draft.message : '';
+  reply.addEventListener('input', () => {
+    detailDirty = true;
+    if (reply.value) saveDraft(draftKey, { message: reply.value }); else clearDraft(draftKey);
+  });
   const replyButton = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
     replyButton.disabled = true;
     try { await changeIntake(s, 'reply', { message: reply.value }); } finally { replyButton.disabled = false; }
   } }, ['closed', 'withdrawn'].includes(s.status) ? 'Reply and reopen' : 'Send reply');
-  kids.push(h('div', { class: 'section' }, h('label', { for: 'intake-reply' }, 'Reply'), reply, h('div', { class: 'actions' }, replyButton,
+  kids.push(h('div', { class: 'section' }, h('label', { for: 'intake-reply' }, 'Reply'), draft ? restoredNote(draft) : null, reply, h('div', { class: 'actions' }, replyButton,
     ['closed', 'withdrawn'].includes(s.status)
       ? h('button', { class: 'btn', type: 'button', onclick: () => changeIntake(s, 'reopen') }, 'Reopen')
       : h('button', { class: 'btn danger', type: 'button', onclick: () => changeIntake(s, 'withdraw') }, 'Withdraw'))));
@@ -1831,6 +1929,7 @@ function renderIntake(s) {
 
 $('#intake-cancel').addEventListener('click', () => $('#intake-dialog').close());
 $('#intake-priority').addEventListener('change', () => { $('#priority-help').textContent = PRIORITY_HELP[$('#intake-priority').value]; });
+$('#intake-form').addEventListener('input', keepNewMessage);
 $('#intake-form').addEventListener('submit', submitIntake);
 
 /* ========================= problems strip ========================= */
