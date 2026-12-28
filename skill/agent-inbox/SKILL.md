@@ -36,7 +36,11 @@ The contract is `{{DATA_DIR}}/PROTOCOL.md`: read its card structure, schema, and
    the card's message and the project's existing ownership and scope rules. Nothing launches
    an agent automatically.
 2. **File one card per decision**: one JSON file in `{{DATA_DIR}}/requests/`, following
-   PROTOCOL.md's schema exactly (id format, `status: "open"`, `answer: null`).
+   PROTOCOL.md's schema exactly (id format, `status: "open"`, `answer: null`;
+   `response.type` is one of `choice`, `multi_select`, `text`, `checklist`, `approval`).
+   For a playtest card, start from `playtest-card-template.json` in this skill's folder.
+   Then run `check <project> --request <full-id>`: an "invalid" result means the app hides
+   the card from the operator. Fix it before reporting the card as filed.
 3. **Keep the card readable.** Put the question or operator action in `ask`, shared context
    in `background`, and each option's effect and cost in its `description`. Put file paths,
    symbols, decision references, and implementation notes in `technical_context`.

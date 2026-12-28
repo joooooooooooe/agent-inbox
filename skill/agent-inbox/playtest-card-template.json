@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "YYYYMMDD-<project>-<title-slug>-<4 hex>",
+  "project": "<project>",
+  "agent": "<your agent name, like claude-code or codex>",
+  "title": "<Action the operator should take>",
+  "ask": "<What to do and what to tick; questions answered in the notes>",
+  "background": [
+    "<Why this card: which earlier card or note it follows up>",
+    "Launch: <scene or build, how to start, controls>",
+    "1. <Step: what to do, what should happen>",
+    "Question A: <one choice, both options' effect>",
+    "Known limits, not part of this check: <what is missing on purpose>",
+    "Anything you change in the Editor is thrown away unless you say keep. If you don't answer, other work continues and this stays open."
+  ],
+  "urgency": "medium",
+  "blocking": false,
+  "response": {
+    "type": "checklist",
+    "options": [
+      {
+        "key": "step1_ok",
+        "label": "<What feels right, step 1>",
+        "description": "Step 1; name anything that looks wrong in the notes"
+      },
+      {
+        "key": "question_a_ok",
+        "label": "Question A: <keep the current choice>",
+        "description": "Leave unticked for <the alternative>"
+      }
+    ]
+  },
+  "on_answered": [
+    "<Where the answer is consumed: plan rulings, tuning data, corrections>"
+  ],
+  "technical_context": [
+    "<Supporting engineering details: commits, plan paths, file:line>"
+  ],
+  "created": "YYYY-MM-DDTHH:MM:SSZ",
+  "status": "open",
+  "answer": null,
+  "superseded_by": null
+}

@@ -72,6 +72,10 @@ test('runSetup against an explicit homeDir: seeds store, installs rendered skill
   assert.ok(skill.includes(`${dataDir.replace(/\\/g, '/')}/PROTOCOL.md`));
   assert.match(skill, /^---\r?\nname: agent-inbox/, 'frontmatter intact');
   assert.equal(fs.readFileSync(first.sharedSkillDest, 'utf8'), skill);
+  const template = fs.readFileSync(path.join(__dirname, '..', 'skill', 'agent-inbox', 'playtest-card-template.json'), 'utf8');
+  for (const dest of [first.skillDest, first.sharedSkillDest]) {
+    assert.equal(fs.readFileSync(path.join(path.dirname(dest), 'playtest-card-template.json'), 'utf8'), template);
+  }
   assert.ok(fs.existsSync(path.join(first.toolRoot, 'agent.js')));
   const { spawnSync } = require('node:child_process');
   const checked = spawnSync(process.execPath, [path.join(first.toolRoot, 'agent.js'), 'check', 'demo', '--data-dir', dataDir], { encoding: 'utf8' });
@@ -91,4 +95,16 @@ test('runSetup against an explicit homeDir: seeds store, installs rendered skill
   assert.equal(fs.readFileSync(skillDest, 'utf8'), skill);
 
   assert.throws(() => setup.runSetup({}), /homeDir/);
+});
+
+test('a card filled in from the playtest template is one the app shows', () => {
+  const dataDir = makeTmp();
+  const card = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'skill', 'agent-inbox', 'playtest-card-template.json'), 'utf8'));
+  const id = '20260101-demo-try-the-jump-1a2b';
+  fs.mkdirSync(path.join(dataDir, 'requests'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'requests', `${id}.json`), JSON.stringify({ ...card, id, project: 'demo' }), 'utf8');
+  const { requests, invalid } = store.listRequests(dataDir);
+  assert.deepEqual(invalid, []);
+  assert.equal(requests[0].status, 'open');
+  store.validateAnswerShape(requests[0].response, ['step1_ok']);
 });

@@ -20,6 +20,7 @@ const store = require('./lib/store');
 
 const PROTOCOL_SOURCE = path.join(__dirname, 'protocol', 'PROTOCOL.md');
 const SKILL_SOURCE = path.join(__dirname, 'skill', 'agent-inbox', 'SKILL.md');
+const PLAYTEST_TEMPLATE = 'playtest-card-template.json'; // SKILL.md points at it, so it sits beside it
 
 // Render + install one templated file; returns 'installed' | 'updated' | 'already current'.
 function installRenderedFile(sourcePath, destPath, dataDir) {
@@ -49,6 +50,10 @@ function runSetup({ homeDir }) {
   // One shared skill for harnesses that discover ~/.agents (including Codex).
   const sharedSkillDest = path.join(homeDir, '.agents', 'skills', 'agent-inbox', 'SKILL.md');
   const sharedSkillStatus = installRenderedFile(SKILL_SOURCE, sharedSkillDest, dataDir);
+  for (const dest of [skillDest, sharedSkillDest]) {
+    installRenderedFile(path.join(path.dirname(SKILL_SOURCE), PLAYTEST_TEMPLATE),
+      path.join(path.dirname(dest), PLAYTEST_TEMPLATE), dataDir);
+  }
   const toolRoot = path.join(dataDir, 'tools');
   for (const relative of ['agent.js', 'lib/store.js', 'lib/submissions.js', 'lib/check.js', 'lib/network.js']) {
     const destination = path.join(toolRoot, relative);

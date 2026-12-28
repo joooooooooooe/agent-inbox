@@ -144,6 +144,8 @@ node setup.js
 `setup.js` is idempotent and safe to re-run. It creates the data store at `~/.agent-inbox`,
 writes `PROTOCOL.md` with this machine's paths, installs the offline helper and skills at
 `~/.claude/skills/agent-inbox/` and `~/.agents/skills/agent-inbox/` for Claude and Codex.
+Edits to those installed copies are replaced the next time it runs, so change
+`skill/agent-inbox/` in this repo instead, and run it again on each machine.
 
 Then start it:
 
