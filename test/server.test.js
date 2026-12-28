@@ -12,6 +12,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -24,15 +25,22 @@ let repoDir;
 let child;
 let port;
 
-// Random high port: server.js treats 0 as "unset" (Number(x) || 7717), so an
-// ephemeral port is not an option here.
-function randomPort() {
-  return 20000 + Math.floor(Math.random() * 30000);
+// server.js treats 0 as "unset" (Number(x) || 7717), so ask the system for a
+// free port first. A random one can fall in a range Windows has reserved.
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.on('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port: free } = probe.address();
+      probe.close(() => resolve(free));
+    });
+  });
 }
 
-function startServer(dir, attempt = 0) {
+async function startServer(dir, attempt = 0) {
+  const chosen = await freePort();
   return new Promise((resolve, reject) => {
-    const chosen = randomPort();
     const proc = spawn(process.execPath, [SERVER], {
       env: { ...process.env, AGENT_INBOX_DATA_DIR: dir, AGENT_INBOX_PORT: String(chosen) },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -46,15 +54,14 @@ function startServer(dir, attempt = 0) {
       }
     };
     proc.stdout.on('data', onData);
-    proc.stderr.on('data', (buf) => {
-      const text = buf.toString();
-      if (text.includes('already running') && attempt < 5) {
-        // Lost a race for the port; try another one.
-        try { proc.kill(); } catch (_) { /* already gone */ }
-        resolve(startServer(dir, attempt + 1));
-      }
-    });
+    proc.stderr.on('data', (buf) => { out += buf.toString(); });
     proc.on('error', reject);
+    // Without this a server that refused to start left nothing to wait for, and
+    // the run ended with every test cancelled and no reason given.
+    proc.on('close', (code) => {
+      if (out.includes('already running') && attempt < 5) resolve(startServer(dir, attempt + 1)); // lost a race for the port
+      else reject(new Error(`server exited (${code}): ${out}`));
+    });
     setTimeout(() => reject(new Error(`server did not start; output was: ${out}`)), 10000).unref();
   });
 }
