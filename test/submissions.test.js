@@ -169,3 +169,17 @@ test('two independent CLI processes competing to claim have exactly one winner',
   assert.deepEqual(codes.sort(), [0, 1]);
   assert.equal(intake.read(dir, s.id).revision, 2);
 });
+
+test('an unchanged submission is not opened again, and every change to one is listed', (t) => {
+  const dir = fixture(), s = intake.create(dir, input);
+  const clock = Date.now;
+  t.mock.method(Date, 'now', () => clock() + 5000); // files written moments ago are always read again
+  intake.list(dir);
+  const reads = t.mock.method(fs, 'readFileSync');
+  assert.equal(intake.list(dir).submissions[0].id, s.id);
+  assert.equal(reads.mock.callCount(), 0);
+  intake.operatorUpdate(dir, s.id, { action: 'reply', expected_revision: 1, message: 'Online too.' });
+  assert.equal(intake.list(dir).submissions[0].events[0].message, 'Online too.');
+  fs.unlinkSync(path.join(dir, 'submissions', `${s.id}.json`));
+  assert.deepEqual(intake.list(dir).submissions, []);
+});

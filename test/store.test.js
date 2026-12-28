@@ -1042,3 +1042,84 @@ test('digests see requests archived after the archive was first read', () => {
   assert.doesNotMatch(digest, /First question/);
   assert.equal(store.listAllRequests(dataDir).requests.filter((r) => r.archived).length, 1);
 });
+
+// Files written moments ago are always read again, so tests of what is kept
+// move the clock on instead of waiting.
+function moveClockOn(t) {
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + 5000);
+}
+
+// Names of the .json files opened while fn runs.
+function filesRead(fn) {
+  const original = fs.readFileSync;
+  const read = [];
+  fs.readFileSync = (p, ...rest) => { read.push(path.basename(String(p))); return original(p, ...rest); };
+  try { fn(); } finally { fs.readFileSync = original; }
+  return read.filter((name) => name.endsWith('.json') && name !== 'projects.json');
+}
+
+test('an unchanged request file is not opened again, and a changed one is', (t) => {
+  const dataDir = makeTmp();
+  store.ensureStore(dataDir, null);
+  const ids = ['One', 'Two'].map((title) => store.createRequest(dataDir, { ...CHOICE_INPUT, title }).id);
+  const fileOf = (id) => path.join(dataDir, 'requests', `${id}.json`);
+  const titles = () => store.listRequests(dataDir).requests.map((r) => r.title).sort();
+  assert.equal(filesRead(titles).length, 2);
+  assert.equal(filesRead(titles).length, 2, 'a file written moments ago is not trusted yet');
+
+  moveClockOn(t);
+  assert.equal(filesRead(titles).length, 2);
+  assert.deepEqual(filesRead(titles), []);
+
+  // Same length and same modified time: still noticed.
+  const { mtime } = fs.statSync(fileOf(ids[0]));
+  fs.writeFileSync(fileOf(ids[0]), fs.readFileSync(fileOf(ids[0]), 'utf8').replace('"One"', '"Uno"'));
+  fs.utimesSync(fileOf(ids[0]), mtime, mtime);
+  assert.deepEqual(filesRead(() => assert.deepEqual(titles(), ['Two', 'Uno'])), [`${ids[0]}.json`]);
+
+  store.answerRequest(dataDir, ids[1], { value: 'json' });
+  assert.equal(store.listRequests(dataDir).requests.find((r) => r.id === ids[1]).status, 'answered');
+  fs.unlinkSync(fileOf(ids[0]));
+  assert.deepEqual(titles(), ['Two']);
+});
+
+test('what callers do to a listed request does not reach later listings', (t) => {
+  const dataDir = makeTmp();
+  store.ensureStore(dataDir, null);
+  const { id } = store.createRequest(dataDir, CHOICE_INPUT);
+  moveClockOn(t);
+  store.listRequests(dataDir).requests[0].status = 'changed by a caller';
+  assert.deepEqual(filesRead(() => {
+    assert.equal(store.listRequests(dataDir).requests[0].status, 'open');
+  }), []);
+  // The worked-out fields stay out of the lists agents and digests read.
+  assert.equal('clarity_warnings' in store.listAllRequests(dataDir).requests.find((r) => r.id === id), false);
+});
+
+test('a request file that was briefly unreadable is listed as soon as it can be read', (t) => {
+  const dataDir = makeTmp();
+  store.ensureStore(dataDir, null);
+  store.createRequest(dataDir, CHOICE_INPUT);
+  moveClockOn(t);
+  const original = fs.readFileSync;
+  fs.readFileSync = () => { throw Object.assign(new Error('EBUSY: locked'), { code: 'EBUSY' }); };
+  let locked;
+  try { locked = store.listRequests(dataDir); } finally { fs.readFileSync = original; }
+  assert.match(locked.invalid[0].error, /unreadable: EBUSY/);
+  assert.equal(store.listRequests(dataDir).requests.length, 1);
+});
+
+test('the archive is opened once and keeps its shape on later reads', (t) => {
+  const dataDir = makeTmp();
+  store.ensureStore(dataDir, null);
+  const { id } = store.createRequest(dataDir, CHOICE_INPUT);
+  store.answerRequest(dataDir, id, { value: 'json' });
+  store.archiveRequest(dataDir, id);
+  moveClockOn(t);
+  const list = () => store.listAllRequests(dataDir).requests;
+  const first = list();
+  assert.deepEqual(filesRead(() => assert.deepEqual(list(), first)), []);
+  assert.equal(first[0].id, id);
+  assert.equal(first[0].archived, true);
+});

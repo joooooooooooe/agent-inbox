@@ -205,9 +205,10 @@ file because another computer is off. What you add is a view: each inbox can sho
 other machines' questions and messages next to its own, labelled by machine, and
 anything you do to one of them (answer, return, withdraw, reply, send a message to a
 project there) is carried out by the machine that holds it, so the answer lands where
-the asking agent reads it. If a machine is off or unreachable, the app says so in a
-banner and shows everything else. A card you have open stays open, and unsent text is kept
-in your browser until you send it, even if you open another card or reload the page.
+the asking agent reads it. If a machine stops responding, the app says so in a banner and
+keeps its last known cards listed for five minutes, then shows everything else. A card you
+have open stays open, and unsent text is kept in your browser until you send it, even if
+you open another card or reload the page.
 
 This is off unless you create `network.json` in the data store. Each server talks to
 the others over HTTP with a shared token; your browser still only talks to the inbox
@@ -320,7 +321,7 @@ No dependencies, no runner to install — `node --test` over `test/`. The suite 
   browser storage is unavailable;
 - more than one machine: reading `network.json`, the token check, remote questions shown
   beside local ones, answers and messages written to the machine that holds them, and a
-  remote that is offline or refuses the token;
+  remote that is offline, stalls, or refuses the token;
 - `setup.js`, the document resolver, and the markdown parser.
 
 Everything runs against temporary directories and never touches your real data store.
@@ -359,7 +360,7 @@ Localhost only, unless `network.json` lets other machines in with the token. POS
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/state` | GET | `{ machine, page_version, projects, requests, submissions, invalid }` — read fresh from disk every call. An open page reloads itself when `page_version` changes, or shows a banner while you are typing. With remotes, their records are added, each with a `machine` field, plus a `remotes` list of `{ name, status, error?, projects? }`; `?local=1` leaves them out |
+| `/api/state` | GET | `{ machine, page_version, projects, requests, submissions, invalid }` — files are checked on every call and read again when they changed. An open page reloads itself when `page_version` changes, or shows a banner while you are typing. With remotes, their records are added, each with a `machine` field, plus a `remotes` list of `{ name, status, error?, as_of?, projects? }`, where `as_of` dates the last known records of a machine that is not responding; `?local=1` leaves them out |
 | `/api/submissions` | POST | `{ project?, message, title?, priority? }` — operator intake |
 | `/api/submissions/<id>/operator` | POST | `{ expected_revision, action, ... }` — reply, priority, project, withdraw, reopen |
 | `/api/submissions/<id>/read` | POST | `{ through }` — mark displayed events read, without changing claim/revision |

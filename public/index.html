@@ -1024,12 +1024,21 @@ function projectName(slug, machine) {
   return (p && typeof p.name === 'string' && p.name) ? p.name : slug;
 }
 
+// A machine that misses a refresh keeps its last known records listed for a
+// few minutes, dated by as_of; after that they are left out.
+function recordsHidden(remote) {
+  return remote.status !== 'online' && !remote.as_of;
+}
+
 function renderRemoteBanner() {
   const down = (state.remotes || []).filter((r) => r.status !== 'online');
   const banner = $('#remote-banner');
   banner.hidden = down.length === 0;
-  banner.textContent = down.map((r) =>
-    `${r.error || `${r.name} is not responding`}. Its questions and messages are hidden until it responds; anything you have typed is kept.`).join(' ');
+  banner.textContent = down.map((r) => {
+    const shown = recordsHidden(r) ? 'Its questions and messages are hidden until it responds'
+      : `Showing its questions and messages as of ${new Date(r.as_of).toLocaleTimeString()}`;
+    return `${r.error || `${r.name} is not responding`}. ${shown}; anything you have typed is kept.`;
+  }).join(' ');
 }
 
 function labelFor(response, key) {
@@ -1364,11 +1373,11 @@ function getSelected() {
   return allRecords().find((r) => recKey(r) === selectedId) || null;
 }
 
-// The machine holding the selected card, if it is not responding right now.
+// The machine holding the selected card, if its cards are hidden right now.
 function selectedMachineDown() {
   const at = String(selectedId || '').indexOf('/');
   const name = at < 0 ? null : selectedId.slice(0, at);
-  return (state.remotes || []).some((r) => r.name === name && r.status !== 'online') ? name : null;
+  return (state.remotes || []).some((r) => r.name === name && recordsHidden(r)) ? name : null;
 }
 
 function syncDetail(force = false) {
@@ -1783,12 +1792,13 @@ function projectChoice(value) {
   const at = value.indexOf('/');
   return at < 0 ? { machine: undefined, project: value } : { machine: value.slice(0, at), project: value.slice(at + 1) };
 }
-// Lists this machine's projects, plus every online remote's when onlyMachine
-// is undefined. A message stays on its machine, so changing its project only
-// offers that machine's projects (onlyMachine: its name, or null for local).
+// Lists this machine's projects, plus those of every remote whose records are
+// shown when onlyMachine is undefined. A message stays on its machine, so
+// changing its project only offers that machine's projects (onlyMachine: its
+// name, or null for local).
 function populateProjects(select, selected = 'unassigned', onlyMachine) {
   const machines = onlyMachine !== undefined ? [onlyMachine || undefined]
-    : [undefined, ...(state.remotes || []).filter((r) => r.status === 'online').map((r) => r.name)];
+    : [undefined, ...(state.remotes || []).filter((r) => !recordsHidden(r)).map((r) => r.name)];
   const options = [];
   for (const machine of machines) {
     const projects = new Set(Object.keys(registryFor(machine)?.projects || {}));

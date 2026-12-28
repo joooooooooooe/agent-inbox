@@ -30,6 +30,7 @@ const question = (id, response) => ({
 const CHECKLIST = { type: 'checklist', options: [{ key: 'one', label: 'One' }, { key: 'two', label: 'Two' }] };
 
 let farOnline = true;
+let farListedAsOf = null;   // set while far is down but its last known cards are still listed
 let answerStatus = 200;
 let requests = [];
 let submissions = [];
@@ -37,10 +38,10 @@ let submissions = [];
 function currentState() {
   return {
     machine: 'near', page_version: 'v1', projects: { projects: {} }, invalid: [],
-    requests: farOnline ? requests : [],
-    submissions: farOnline ? submissions : [],
+    requests: farOnline || farListedAsOf ? requests : [],
+    submissions: farOnline || farListedAsOf ? submissions : [],
     remotes: [farOnline ? { name: 'far', status: 'online', projects: null }
-      : { name: 'far', status: 'offline', error: 'far did not answer within 2.5s' }],
+      : { name: 'far', status: 'offline', error: 'far did not answer within 2.5s', ...(farListedAsOf && { as_of: farListedAsOf }) }],
   };
 }
 
@@ -158,6 +159,7 @@ test.after(async () => {
 test.beforeEach(async () => {
   if (skip) return;
   farOnline = true;
+  farListedAsOf = null;
   answerStatus = 200;
   requests = [question('card-a', CHECKLIST), question('card-b', { type: 'text' })];
   submissions = [{ id: 'sub-a', machine: 'far', project: 'demo', title: 'sub-a', message: 'hello', status: 'submitted',
@@ -244,4 +246,23 @@ test('an unsent reply and an unsent new message survive closing and reloading', 
   await page("document.querySelector('#intake-cancel').click()");
   await open('sub-a');
   assert.equal(await page("document.querySelector('#intake-reply').value"), 'my reply');
+});
+
+test('during a short stall the cards stay listed, open and answerable', { skip }, async () => {
+  await open('card-a');
+  await type('#detail textarea', 'typing');
+  await page(`window.__box = ${NOTES}`);
+  farOnline = false;
+  farListedAsOf = '2026-01-01T12:00:00.000Z';
+  await refresh();
+  assert.equal(await page("document.querySelectorAll('#request-list .row').length"), 2);
+  assert.match(await page("document.querySelector('#remote-banner').textContent"),
+    /far did not answer within 2\.5s\. Showing its questions and messages as of \d/);
+  assert.equal(await page(`window.__box === ${NOTES} && document.querySelector('#gone-hint') === null`), true);
+  await open('card-b');
+  await type('#detail textarea', 'opened during the stall');
+  farOnline = true;
+  await refresh();
+  assert.equal(await page(`${NOTES}.value`), 'opened during the stall');
+  assert.equal(await page("document.querySelector('#remote-banner').hidden"), true);
 });

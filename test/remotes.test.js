@@ -210,3 +210,22 @@ test('an agent check here shows what was filed on the other machine, and says wh
   assert.equal(machines.gone.status, 'offline');
   assert.equal(machines.impostor.status, 'error');
 });
+
+// Last, because it stops the far server.
+test('when a machine stops answering, its cards stay listed with the time they date from', async () => {
+  const before = (await request(near, '/api/state')).json;
+  const farIds = (state) => state.requests.filter((r) => r.machine === 'far').map((r) => r.id);
+  assert.ok(farIds(before).length > 0);
+  const stopped = new Promise((resolve) => { children[0].on('exit', resolve); });
+  children[0].kill();
+  await stopped;
+  const { json } = await request(near, '/api/state');
+  const summary = json.remotes.find((r) => r.name === 'far');
+  assert.equal(summary.status, 'offline');
+  assert.ok(Date.now() - Date.parse(summary.as_of) < 60000);
+  assert.deepEqual(farIds(json), farIds(before));
+  // An agent's check never passes old records off as current.
+  const { remotes } = require('../lib/network').loadConfig(nearDir);
+  const [seenByAgent] = await require('../lib/network').remoteSubmissions(remotes, 'game');
+  assert.deepEqual([seenByAgent.status, seenByAgent.submissions], ['offline', undefined]);
+});

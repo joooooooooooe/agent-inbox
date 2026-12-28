@@ -49,7 +49,7 @@ const ARCHIVE_SWEEP_MS = 60 * 60 * 1000;
 
 // Questions settled more than a week ago move to requests\archive, where
 // agents and digests still find them. The app only shows the last week, and
-// every poll reads the whole live folder, so it must not grow forever.
+// every poll checks the whole live folder, so it must not grow forever.
 function archiveOldSettled() {
   try {
     const { archived, errors } = store.archiveSettled(DATA_DIR);
