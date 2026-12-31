@@ -57,10 +57,27 @@ The contract is `{{DATA_DIR}}/PROTOCOL.md`: read its card structure, schema, and
    you are waiting on to the next check. If a card comes back returned, address
    `returned_reason` and reopen it.
 
+## Cards kept to one
+
+In a project that has `dev/inbox_card.py`, its entry document (`AGENT-ENTRY.md` in Worldbox) says
+which choices count as small and when a build gets a card. Read it there. The commands:
+
+```text
+python dev/inbox_card.py choice --effort <effort> --undo "<commit to revert>" "<what you chose, over what>"
+python dev/inbox_card.py play <build folder name> <card.json>
+```
+
+- Each prints the card id and sets the id, date and status itself. Run the `check` in step 2 on
+  that id, and pass it as `--request` in later checks: a topic search does not find a veto.
+- On the card of small choices a ticked line, "Undo: ...", is a veto and never approval of that
+  choice. The effort's owner undoes it and follows the note.
+- `play` rewrites the build's live card whole, so carry over each step the operator still has to
+  do, and put what changed in a step into that step's label or description.
+
 ## Don't
 
 - Don't make product-taste calls yourself because the operator is away. File a card and
-  carry on.
+  carry on. The one exception is a small reversible choice under the section above.
 - Don't leave decisions only in repo docs, code comments, or chat; the operator never sees
   them there. In-repo notes may supplement a card.
 - Don't ask in chat what a card has already answered.
